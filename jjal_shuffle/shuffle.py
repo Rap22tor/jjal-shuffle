@@ -17,8 +17,8 @@ def _check_image_array(array: np.ndarray, name: str) -> None:
             f"got shape {array.shape} and dtype {array.dtype}"
         )
 
-def shuffle_pixels(source: np.ndarray, target: np.ndarray) -> np.ndarray:
-    # Rearrange source pixels so they resemble target, by brightness rank
+def pixel_destinations(source: np.ndarray, target: np.ndarray) -> np.ndarray:
+    # For each source pixel (flat index), the flat index it moves to
     _check_image_array(source, "source")
     _check_image_array(target, "target")
     if source.shape != target.shape:
@@ -27,12 +27,19 @@ def shuffle_pixels(source: np.ndarray, target: np.ndarray) -> np.ndarray:
             f"got {source.shape} and {target.shape}"
         )
 
-    source_pixels = source.reshape(-1, 3)
     # Stable sorts keep ties in scan order, so output is deterministic
-    source_order = np.argsort(brightness(source_pixels), kind="stable")
+    source_order = np.argsort(brightness(source.reshape(-1, 3)), kind="stable")
     target_order = np.argsort(brightness(target.reshape(-1, 3)), kind="stable")
 
     # i-th darkest source pixel goes to the i-th darkest target position
+    destinations = np.empty_like(source_order)
+    destinations[source_order] = target_order
+    return destinations
+
+def shuffle_pixels(source: np.ndarray, target: np.ndarray) -> np.ndarray:
+    # Rearrange source pixels so they resemble target, by brightness rank
+    destinations = pixel_destinations(source, target)
+    source_pixels = source.reshape(-1, 3)
     result = np.empty_like(source_pixels)
-    result[target_order] = source_pixels[source_order]
+    result[destinations] = source_pixels
     return result.reshape(target.shape)

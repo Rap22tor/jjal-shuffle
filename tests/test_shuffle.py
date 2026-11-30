@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from jjal_shuffle.shuffle import brightness, shuffle_pixels
+from jjal_shuffle.shuffle import brightness, pixel_destinations, shuffle_pixels
 
 def random_image(seed, shape=(8, 12, 3)):
     rng = np.random.default_rng(seed)
@@ -67,6 +67,18 @@ def test_shuffle_mismatched_shapes_raise():
 def test_shuffle_invalid_array_raises(bad):
     with pytest.raises(ValueError, match="height, width, 3"):
         shuffle_pixels(bad, bad)
+
+# Destinations
+
+def test_pixel_destinations_is_a_permutation():
+    destinations = pixel_destinations(random_image(0), random_image(1))
+    assert np.array_equal(np.sort(destinations), np.arange(8 * 12))
+
+def test_pixel_destinations_point_from_source_to_target():
+    # Gray values 200, 0, 100 belong at positions 2, 0, 1
+    source = np.repeat(np.array([200, 0, 100], dtype=np.uint8)[None, :, None], 3, axis=2)
+    target = np.repeat(np.array([0, 100, 200], dtype=np.uint8)[None, :, None], 3, axis=2)
+    assert pixel_destinations(source, target).tolist() == [2, 0, 1]
 
 # Behaviour
 

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from jjal_shuffle.animation import render_frame
 from jjal_shuffle.cli import build_parser, main, parse_size
 from jjal_shuffle.images import image_as_array, load_image, resize_image
 
@@ -33,6 +34,7 @@ def test_shuffle_defaults():
     assert args.target == "b.png"
     assert args.output == "shuffled.png"
     assert args.size == (256, 256)
+    assert args.animate is False
 
 def test_shuffle_output_and_size():
     args = build_parser().parse_args(
@@ -140,3 +142,64 @@ def test_shuffle_via_python_m(tmp_path, gradient_image_path):
     )
     assert completed.returncode == 0, completed.stderr
     assert load_image(out).size == (8, 8)
+
+# Shuffle animation (a fake replaces the window)
+
+@pytest.fixture
+def played(monkeypatch):
+    # Records every call that would have opened a window
+    calls = []
+    monkeypatch.setattr(
+        "jjal_shuffle.viewer.play_animation",
+        lambda source, destinations: calls.append((source, destinations)),
+    )
+    return calls
+
+def test_shuffle_without_animate_opens_no_window(tmp_path, solid_image_path, played):
+    out = tmp_path / "out.png"
+    code = main(["shuffle", str(solid_image_path), str(solid_image_path), "-o", str(out)])
+    assert code == 0
+    assert played == []
+
+def test_shuffle_animation_ends_on_saved_image(tmp_path, gradient_image_path, played):
+    rng = np.random.default_rng(0)
+    target_path = tmp_path / "target.png"
+    Image.fromarray(rng.integers(0, 256, (6, 12, 3), dtype=np.uint8)).save(target_path)
+    out = tmp_path / "out.png"
+
+    code = main([
+        "shuffle", str(gradient_image_path), str(target_path),
+        "-o", str(out), "--size", "12x6", "--animate",
+    ])
+
+    assert code == 0
+    assert len(played) == 1
+    source, destinations = played[0]
+    last_frame = render_frame(source, destinations, 1.0)
+    assert np.array_equal(last_frame, image_as_array(load_image(out)))
+
+def test_shuffle_animate_window_error(tmp_path, solid_image_path, monkeypatch, capsys):
+    def fail(source, destinations):
+        raise OSError("could not open a window: no display")
+
+    monkeypatch.setattr("jjal_shuffle.viewer.play_animation", fail)
+    out = tmp_path / "out.png"
+    code = main([
+        "shuffle", str(solid_image_path), str(solid_image_path),
+        "-o", str(out), "--animate",
+    ])
+    assert code == 1
+    assert out.exists()
+    assert "could not open a window" in capsys.readouterr().err
+
+def test_shuffle_animate_without_tkinter(tmp_path, solid_image_path, monkeypatch, capsys):
+    # A None entry in sys.modules makes the import raise ImportError
+    monkeypatch.setitem(sys.modules, "jjal_shuffle.viewer", None)
+    out = tmp_path / "out.png"
+    code = main([
+        "shuffle", str(solid_image_path), str(solid_image_path),
+        "-o", str(out), "--animate",
+    ])
+    assert code == 1
+    assert out.exists()
+    assert capsys.readouterr().err.startswith("shuffle: error:")
