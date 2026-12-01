@@ -154,3 +154,62 @@ def test_ascii_bad_width_shows_error(app, gradient_image_path):
     assert not app.busy
     assert "at least 1" in app.errors[0]
     assert app.ascii_art() == ""
+
+# Animation
+
+@pytest.fixture
+def fast_animation(monkeypatch):
+    viewer = pytest.importorskip("jjal_shuffle.viewer")
+    monkeypatch.setattr(viewer, "START_DELAY", 0.0)
+    monkeypatch.setattr(viewer, "DURATION", 0.05)
+
+def run_animation(app, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while app.animator.running:
+        assert time.monotonic() < deadline, "animation did not finish"
+        app.root.update()
+        time.sleep(0.005)
+
+def shuffled(app, source, target, animate):
+    app.set_source(source)
+    app.set_target(target)
+    app.width_var.set("12")
+    app.height_var.set("6")
+    app.animate_var.set(animate)
+    app.shuffle()
+    finish(app)
+
+def test_animate_disabled_until_shuffled(app, gradient_image_path):
+    assert state(app.animate_button) == "disabled"
+    shuffled(app, gradient_image_path, gradient_image_path, animate=False)
+    assert state(app.animate_button) == "normal"
+
+def test_animation_plays_after_shuffle(app, fast_animation, gradient_image_path, solid_image_path, monkeypatch):
+    frames = []
+    real_show_frame = app.result_panel.show_frame
+    monkeypatch.setattr(app.result_panel, "show_frame", lambda f: (frames.append(f), real_show_frame(f)))
+    shuffled(app, gradient_image_path, solid_image_path, animate=True)
+    assert app.animator.running
+    run_animation(app)
+    # Starts on the resized source, ends on the result
+    assert np.array_equal(frames[0], app.result.source)
+    assert np.array_equal(frames[-1], app.result.result)
+
+def test_no_animation_when_unchecked(app, gradient_image_path, solid_image_path):
+    shuffled(app, gradient_image_path, solid_image_path, animate=False)
+    assert app.result is not None
+    assert not app.animator.running
+
+def test_animate_button_replays(app, fast_animation, gradient_image_path, solid_image_path):
+    shuffled(app, gradient_image_path, solid_image_path, animate=False)
+    app.animate()
+    assert app.animator.running
+    run_animation(app)
+
+def test_new_shuffle_stops_animation(app, gradient_image_path, solid_image_path):
+    shuffled(app, gradient_image_path, solid_image_path, animate=True)
+    old = app.animator
+    assert old.running
+    app.shuffle()
+    assert not old.running
+    finish(app)

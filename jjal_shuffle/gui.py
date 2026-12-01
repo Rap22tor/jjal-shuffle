@@ -6,6 +6,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
+import numpy as np
 from PIL import Image, ImageTk
 
 from jjal_shuffle.gui_logic import (
@@ -21,6 +22,7 @@ from jjal_shuffle.gui_logic import (
     save_result,
 )
 from jjal_shuffle.images import load_image
+from jjal_shuffle.viewer import Animator
 
 OPEN_TYPES = [
     ("Images", "*.png *.jpg *.jpeg *.bmp *.gif *.webp"),
@@ -47,6 +49,18 @@ class ImagePanel(ttk.LabelFrame):
         self.preview.configure(image=self._photo)
         self.caption.configure(text=caption)
 
+    def show_frame(self, frame: np.ndarray) -> None:
+        # Fast path for animation frames: sharp scaling, reuse the same photo
+        image = Image.fromarray(frame)
+        scale = PREVIEW_SIZE / max(image.size)
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        image = image.resize(size, Image.Resampling.NEAREST)
+        if (self._photo.width(), self._photo.height()) == size:
+            self._photo.paste(image)
+        else:
+            self._photo = ImageTk.PhotoImage(image)
+            self.preview.configure(image=self._photo)
+
 class App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -54,6 +68,7 @@ class App:
         self.target_path: Path | None = None
         self.result: ShuffleResult | None = None
         self.ascii_path: Path | None = None
+        self.animator: Animator | None = None
         self.busy = False
 
         # One worker thread: heavy work runs there, widgets are only touched here
@@ -92,11 +107,15 @@ class App:
         # Row 1: one button under each image
         self.source_button = ttk.Button(tab, text="Choose source…", command=self.choose_source)
         self.target_button = ttk.Button(tab, text="Choose target…", command=self.choose_target)
-        self.save_button = ttk.Button(tab, text="Save as…", command=self.save_as)
-        for column, button in enumerate(
-            (self.source_button, self.target_button, self.save_button)
+        result_buttons = ttk.Frame(tab)
+        self.animate_button = ttk.Button(result_buttons, text="Animate", command=self.animate)
+        self.animate_button.pack(side="left", padx=(0, 6))
+        self.save_button = ttk.Button(result_buttons, text="Save as…", command=self.save_as)
+        self.save_button.pack(side="left")
+        for column, widget in enumerate(
+            (self.source_button, self.target_button, result_buttons)
         ):
-            button.grid(row=1, column=column, pady=8)
+            widget.grid(row=1, column=column, pady=8)
 
         # Row 2: size and the Shuffle button
         controls = ttk.Frame(tab)
@@ -111,6 +130,10 @@ class App:
         height_entry.pack(side="left", padx=4)
         self.shuffle_button = ttk.Button(controls, text="Shuffle", command=self.shuffle)
         self.shuffle_button.pack(side="left", padx=(12, 0))
+        self.animate_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            controls, text="Animate after shuffling", variable=self.animate_var
+        ).pack(side="left", padx=(12, 0))
         # Enter in a size field shuffles
         for entry in (width_entry, height_entry):
             entry.bind("<Return>", lambda event: self.shuffle())
@@ -216,15 +239,35 @@ class App:
             self.show_error(error)
             return
 
-        def done(result: ShuffleResult) -> None:
+        source_path, target_path = self.source_path, self.target_path
+
+        def work() -> tuple[ShuffleResult, np.ndarray]:
+            # Destinations are only needed for the animation, but cost a sort,
+            # so they are computed here and not in the window's thread
+            result = run_shuffle(source_path, target_path, size)
+            return result, result.destinations()
+
+        def done(output: tuple[ShuffleResult, np.ndarray]) -> None:
+            result, destinations = output
             self.result = result
             self.result_panel.show(result.image, f"{size[0]}×{size[1]}")
+            self.animator = Animator(
+                self.root, result.source, destinations, self.result_panel.show_frame
+            )
+            if self.animate_var.get():
+                self.animator.play()
 
-        self.run_in_background(
-            lambda: run_shuffle(self.source_path, self.target_path, size),
-            done,
-            f"Shuffling {size[0]}×{size[1]} pixels…",
-        )
+        self._stop_animation()
+        self.run_in_background(work, done, f"Shuffling {size[0]}×{size[1]} pixels…")
+
+    def animate(self) -> None:
+        # Replay the pixels moving from the source to the result
+        if self.animator is not None and not self.busy:
+            self.animator.play()
+
+    def _stop_animation(self) -> None:
+        if self.animator is not None:
+            self.animator.stop()
 
     def save_as(self) -> None:
         if self.result is None:
@@ -320,6 +363,7 @@ class App:
         messagebox.showerror("Jjal-Shuffle", str(error), parent=self.root)
 
     def close(self) -> None:
+        self._stop_animation()
         # Don't wait for a running shuffle, the thread just finishes on its own
         self._executor.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
@@ -344,6 +388,7 @@ class App:
         enable(self.target_button, True)
         enable(self.shuffle_button, self.source_path is not None and self.target_path is not None)
         enable(self.save_button, self.result is not None)
+        enable(self.animate_button, self.animator is not None)
         enable(self.ascii_image_button, True)
         enable(self.ascii_button, self.ascii_path is not None)
         enable(self.copy_button, bool(self.ascii_art()))
