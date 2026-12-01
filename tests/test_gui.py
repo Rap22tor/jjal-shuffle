@@ -1,3 +1,6 @@
+import threading
+import time
+
 import numpy as np
 import pytest
 
@@ -19,7 +22,15 @@ def app(monkeypatch):
     app.errors = []
     monkeypatch.setattr(app, "show_error", lambda error: app.errors.append(str(error)))
     yield app
-    root.destroy()
+    app.close()
+
+def finish(app, timeout=5.0):
+    # Pump the event loop until the background work is done
+    deadline = time.monotonic() + timeout
+    while app.busy:
+        assert time.monotonic() < deadline, "background work did not finish"
+        app.root.update()
+        time.sleep(0.01)
 
 def state(button):
     return str(button.cget("state"))
@@ -39,6 +50,7 @@ def test_shuffle_and_save(app, tmp_path, gradient_image_path, solid_image_path):
     app.width_var.set("12")
     app.height_var.set("6")
     app.shuffle()
+    finish(app)
     assert app.errors == []
     assert app.result.result.shape == (6, 12, 3)
     assert state(app.save_button) == "normal"
@@ -66,5 +78,79 @@ def test_unsupported_save_extension_shows_error(app, tmp_path, gradient_image_pa
     app.set_source(gradient_image_path)
     app.set_target(gradient_image_path)
     app.shuffle()
+    finish(app)
     assert not app.save_to(tmp_path / "out.gif")
     assert "Unsupported image extension" in app.errors[0]
+
+def test_file_removed_before_shuffle_shows_error(app, tmp_path, gradient_image_path):
+    # Error raised in the worker thread still ends up in a message box
+    source = tmp_path / "source.png"
+    source.write_bytes(gradient_image_path.read_bytes())
+    app.set_source(source)
+    app.set_target(gradient_image_path)
+    source.unlink()
+    app.shuffle()
+    finish(app)
+    assert app.result is None
+    assert "not found" in app.errors[0]
+    assert state(app.shuffle_button) == "normal"
+
+# Busy state
+
+def test_buttons_disabled_while_working(app, monkeypatch, gradient_image_path):
+    release = threading.Event()
+    real_run_shuffle = gui.run_shuffle
+
+    def slow_run_shuffle(*args):
+        release.wait(5)
+        return real_run_shuffle(*args)
+
+    monkeypatch.setattr(gui, "run_shuffle", slow_run_shuffle)
+    app.set_source(gradient_image_path)
+    app.set_target(gradient_image_path)
+    app.shuffle()
+
+    assert app.busy
+    assert "Shuffling" in app.status.cget("text")
+    for button in (app.shuffle_button, app.source_button, app.save_button, app.ascii_image_button):
+        assert state(button) == "disabled"
+    # A second click while busy is ignored
+    app.shuffle()
+
+    release.set()
+    finish(app)
+    assert app.status.cget("text") == ""
+    assert state(app.shuffle_button) == "normal"
+    assert state(app.save_button) == "normal"
+
+# ASCII tab
+
+def test_ascii_convert_and_copy(app, monkeypatch, gradient_image_path):
+    # Record instead of touching the real clipboard
+    copied = []
+    monkeypatch.setattr(app.root, "clipboard_clear", lambda: copied.clear())
+    monkeypatch.setattr(app.root, "clipboard_append", copied.append)
+
+    assert state(app.ascii_button) == "disabled"
+    assert state(app.copy_button) == "disabled"
+    app.set_ascii_image(gradient_image_path)
+    app.ascii_width_var.set("16")
+    app.convert_ascii()
+    finish(app)
+
+    lines = app.ascii_art().split("\n")
+    assert len(lines) == 4  # 8 / 16 * 16 * 0.5
+    assert all(len(line) == 16 for line in lines)
+    assert state(app.copy_button) == "normal"
+
+    app.copy_ascii()
+    assert copied == [app.ascii_art()]
+    assert "copied" in app.status.cget("text")
+
+def test_ascii_bad_width_shows_error(app, gradient_image_path):
+    app.set_ascii_image(gradient_image_path)
+    app.ascii_width_var.set("0")
+    app.convert_ascii()
+    assert not app.busy
+    assert "at least 1" in app.errors[0]
+    assert app.ascii_art() == ""
