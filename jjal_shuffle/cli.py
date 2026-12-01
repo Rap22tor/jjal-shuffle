@@ -12,7 +12,7 @@ from jjal_shuffle.images import (
     resize_image,
     save_image,
 )
-from jjal_shuffle.shuffle import shuffle_pixels
+from jjal_shuffle.shuffle import pixel_destinations, shuffle_pixels
 
 __version__ = "0.1.0"
 
@@ -97,6 +97,19 @@ def run_shuffle(args: argparse.Namespace) -> int:
         print(f"shuffle: error: {error}", file=sys.stderr)
         return 1
     print(f"Saved {args.output}")
+    if args.animate:
+        return run_animation(source, target)
+    return 0
+
+def run_animation(source, target) -> int:
+    try:
+        # Imported here so only --animate needs Tkinter
+        from jjal_shuffle.viewer import play_animation
+
+        play_animation(source, pixel_destinations(source, target))
+    except (ImportError, OSError) as error:
+        print(f"shuffle: error: {error}", file=sys.stderr)
+        return 1
     return 0
 
 def add_ascii_parser(subparsers) -> None:
@@ -156,6 +169,11 @@ def add_shuffle_parser(subparsers) -> None:
             f"size both images are resized to (default: {DEFAULT_SIZE}); "
             "aspect ratio is not preserved"
         ),
+    )
+    parser.add_argument(
+        "--animate",
+        action="store_true",
+        help="after saving, open a window that shows the pixels moving into place",
     )
     # Link handler to subcommand
     parser.set_defaults(handler=run_shuffle)

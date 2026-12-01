@@ -63,6 +63,23 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
+## Usage
+Rearrange the pixels of a source image so the result looks like a target image:
+
+```bash
+python -m jjal_shuffle shuffle imgs/kitty.png imgs/obama.png -o result.png
+```
+
+Add `--animate` to also watch the pixels move into place. The result is saved first, then a window opens. Press
+**Space** to replay and **Esc** to close.
+
+```bash
+python -m jjal_shuffle shuffle imgs/kitty.png imgs/obama.png -o result.png --animate
+```
+
+The window uses Tkinter, which comes with most Python installations. Some Linux distributions package it separately,
+for example `sudo apt install python3-tk` on Debian and Ubuntu.
+
 ## Name
 Since the goal of this project is to implement an open source application while still having fun, we thought the name
 of should reflect this.
