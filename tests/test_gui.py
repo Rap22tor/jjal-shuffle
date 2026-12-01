@@ -1,0 +1,70 @@
+import numpy as np
+import pytest
+
+from jjal_shuffle.images import image_as_array, load_image
+
+# Skip the whole file without Tkinter or without a display (e.g. CI)
+tk = pytest.importorskip("tkinter")
+gui = pytest.importorskip("jjal_shuffle.gui")
+
+@pytest.fixture
+def app(monkeypatch):
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(f"no display: {error}")
+    root.withdraw()
+    app = gui.App(root)
+    # Collect errors instead of opening message boxes
+    app.errors = []
+    monkeypatch.setattr(app, "show_error", lambda error: app.errors.append(str(error)))
+    yield app
+    root.destroy()
+
+def state(button):
+    return str(button.cget("state"))
+
+def test_buttons_disabled_until_both_images_chosen(app, gradient_image_path):
+    assert state(app.shuffle_button) == "disabled"
+    assert state(app.save_button) == "disabled"
+    app.set_source(gradient_image_path)
+    assert state(app.shuffle_button) == "disabled"
+    app.set_target(gradient_image_path)
+    assert state(app.shuffle_button) == "normal"
+    assert state(app.save_button) == "disabled"
+
+def test_shuffle_and_save(app, tmp_path, gradient_image_path, solid_image_path):
+    app.set_source(gradient_image_path)
+    app.set_target(solid_image_path)
+    app.width_var.set("12")
+    app.height_var.set("6")
+    app.shuffle()
+    assert app.errors == []
+    assert app.result.result.shape == (6, 12, 3)
+    assert state(app.save_button) == "normal"
+
+    out = tmp_path / "out.png"
+    assert app.save_to(out)
+    assert np.array_equal(image_as_array(load_image(out)), app.result.result)
+
+def test_invalid_image_shows_error(app, tmp_path):
+    fake = tmp_path / "fake.png"
+    fake.write_text("this is not an image")
+    app.set_source(fake)
+    assert app.source_path is None
+    assert "Not a valid image" in app.errors[0]
+
+def test_bad_size_shows_error(app, gradient_image_path):
+    app.set_source(gradient_image_path)
+    app.set_target(gradient_image_path)
+    app.width_var.set("big")
+    app.shuffle()
+    assert app.result is None
+    assert "whole numbers" in app.errors[0]
+
+def test_unsupported_save_extension_shows_error(app, tmp_path, gradient_image_path):
+    app.set_source(gradient_image_path)
+    app.set_target(gradient_image_path)
+    app.shuffle()
+    assert not app.save_to(tmp_path / "out.gif")
+    assert "Unsupported image extension" in app.errors[0]

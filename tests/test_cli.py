@@ -306,3 +306,23 @@ def test_ascii_closed_pipe_exits_quietly(gradient_image_path):
     process.wait(timeout=30)
     assert process.returncode == 1
     assert err == ""
+
+# GUI command (a fake replaces the window)
+
+def test_gui_opens_window(monkeypatch):
+    calls = []
+    monkeypatch.setattr("jjal_shuffle.gui.open_gui", lambda: calls.append(True))
+    assert main(["gui"]) == 0
+    assert calls == [True]
+
+def test_gui_window_error(monkeypatch, capsys):
+    def fail():
+        raise OSError("could not open a window: no display")
+    monkeypatch.setattr("jjal_shuffle.gui.open_gui", fail)
+    assert main(["gui"]) == 1
+    assert "could not open a window" in capsys.readouterr().err
+
+def test_gui_without_tkinter(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "jjal_shuffle.gui", None)
+    assert main(["gui"]) == 1
+    assert capsys.readouterr().err.startswith("gui: error:")
