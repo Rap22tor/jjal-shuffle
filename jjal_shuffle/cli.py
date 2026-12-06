@@ -112,6 +112,29 @@ def run_animation(source, target) -> int:
         return 1
     return 0
 
+def run_gui(args: argparse.Namespace) -> int:
+    try:
+        # Imported here so the other commands work without Tkinter
+        from jjal_shuffle.gui import open_gui
+
+        open_gui()
+    except (ImportError, OSError) as error:
+        print(f"gui: error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+def add_gui_parser(subparsers) -> None:
+    # Register gui subcommand
+    parser = subparsers.add_parser(
+        "gui",
+        help="open a window to shuffle images without the command line",
+        description=(
+            "Open a window where you pick the source and target images, set the "
+            "size, shuffle and save the result. Needs Tkinter."
+        ),
+    )
+    parser.set_defaults(handler=run_gui)
+
 def add_ascii_parser(subparsers) -> None:
     # Register ascii subcommand
     parser = subparsers.add_parser(
@@ -192,6 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(title="commands", metavar="<command>")
     add_shuffle_parser(subparsers)
     add_ascii_parser(subparsers)
+    add_gui_parser(subparsers)
     return parser
 
 def main(argv: list[str] | None = None) -> int:
