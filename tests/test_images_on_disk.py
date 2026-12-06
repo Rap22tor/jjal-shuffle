@@ -14,18 +14,20 @@ from jjal_shuffle.images import (
 )
 from jjal_shuffle.shuffle import shuffle_pixels
 
-# Real images committed in the repo
+# Real images on the developer's disk. imgs/ is in .gitignore, so a fresh clone
+# has none and this whole file is skipped instead of failing
 IMGS_DIR = Path(__file__).resolve().parent.parent / "imgs"
 IMAGE_PATHS = sorted(IMGS_DIR.glob("*.png"))
+
+pytestmark = pytest.mark.skipif(
+    not IMAGE_PATHS,
+    reason="imgs/ is not tracked in git, put some PNGs there to run these tests",
+)
 
 # Runs every test once per image
 real_images = pytest.mark.parametrize(
     "path", IMAGE_PATHS, ids=[p.name for p in IMAGE_PATHS]
 )
-
-def test_imgs_directory_has_images():
-    # Guard against silently empty parametrize
-    assert IMAGE_PATHS, f"No PNG files found in {IMGS_DIR}"
 
 @real_images
 def test_load_real_image(path):
